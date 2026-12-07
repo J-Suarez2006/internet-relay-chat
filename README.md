@@ -8,7 +8,7 @@ Note on AI use: No ai agents (cursor, claude code) were used in the creation of 
 
 2. Navigate to the repository root, open the command terminal, and run the following command to build the docker image:
 
-'''bash 
+'''console 
 docker build -t irc-dev 
 '''
 
