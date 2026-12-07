@@ -7,25 +7,22 @@ Note on AI use: No ai agents (cursor, claude code) were used in the creation of 
 1. Install [Docker desktop](https://www.docker.com/products/docker-desktop/) 
 
 2. Navigate to the repository root, open the command terminal, and run the following command to build the docker image:
-'''
-    docker build -t irc-dev .
-'''
+
+> docker build -t irc-dev .
+
 
 3. Run the development container by running the following command:
-'''
-    docker run -it --rm \
-        --name irc-dev \
-        -v "$PWD:/app" \
-        -w /app \
-        -p 6667:6667 \
-        irc-dev
-'''
+
+>docker run -it --rm \
+>    --name irc-dev \
+>    -v "$PWD:/app" \
+>    -w /app \
+>    -p 6667:6667 \
+>    irc-dev
 
 4. Build the project by running the following commands inside of the container:
 
-'''
-cmake --preset release
-cmake --build --preset release
-'''
+>cmake --preset release
+>cmake --build --preset release
 
 5. Navigate to build/release and run the executable. 
