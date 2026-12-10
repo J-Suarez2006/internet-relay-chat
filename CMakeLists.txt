@@ -10,10 +10,13 @@ target_include_directories(irc PRIVATE src)
 target_sources(irc 
 PRIVATE
     src/server.cpp
+    src/parser.cpp
 )
 
 include(CTest)
 enable_testing()
+
+add_subdirectory(tests)
 
 set(CPACK_PROJECT_NAME ${PROJECT_NAME})
 set(CPACK_PROJECT_VERSION ${PROJECT_VERSION})

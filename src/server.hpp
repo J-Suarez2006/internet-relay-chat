@@ -1,3 +1,4 @@
+#include <cstdint>
 #include <cstdio>
 #include <iostream>
 #include <vector>
@@ -7,6 +8,8 @@
 #include <cstring>
 #include <cerrno>
 #include <format>
+#include <unordered_map>
+#include <queue>
 
 #include <sys/types.h>
 #include <sys/socket.h>
@@ -21,6 +24,8 @@
 #include <unistd.h>
 #include <asm-generic/socket.h>
 #include <fcntl.h>
+
+#include "parser.hpp"
 
 static constexpr char PORT[5] = "6667";
 static constexpr int MAX_CONNECTIONS = 64;
@@ -51,17 +56,42 @@ inline void *get_in_addr(struct sockaddr *sa)
 struct Connection
 {
     int fd;
+
+    std::string nick;
+
     std::string addr;
 
     std::string recv_buffer;
     std::string send_buffer;
 };
 
+using ConnectionID = uint64_t;
+
 class IRCServer
 {
 private:
     int acceptor_fd;
     int epoll_fd;
+
+    /**
+     * @note each connection is associated with a connection id. we will just increment an integer to determine
+     * what the id for the next connection should be. we need to make sure that the connection id does not have
+     * the same bits as the acceptor fd, because that will mess with the main epoll loop. when we register a connection
+     * we will check if the next connection id has the same bits as the acceptor fd. if it does, we just increment the
+     * integer again before registering the connection.
+     */
+    ConnectionID next_connection_id;
+
+    std::unordered_map<ConnectionID, Connection> connections;
+
+    std::queue<IRCMessage> messages;
+
+    //static constexpr int MAX_BYTES_DRAINED_ON_READ_ATTEMPT {100};
+    //static constexpr int MAX_BYTES_SENT_ON_SEND_ATTEMPT {100};
+    static constexpr int MAX_RECEIVE_BUFFER_DRAIN_ATTEMPTS_PER_CONNECTION {5};
+    static constexpr int MAX_PROCESSED_MESSAGES_PER_LOOP {10};
+
+    void disconnect(ConnectionID connection_id);
 
 public:
     IRCServer();
@@ -76,6 +106,23 @@ public:
 
     void acceptConnections();
     void handleEvents();
+
+    /**
+     * iterates through each connection and drains the receive buffers. to drain the receive 
+     * buffer, you iterate through the receive buffer until you reach CRLF ("\r\n") and then parse the delimited message.
+     * if the message is valid, put it in the messages queue. if it is invalid, put an error in the send buffer.
+     * try to drain each receive buffer either until the buffer has no more valid messages or up to 
+     * MAX_RECEIVE_BUFFER_DRAIN_ATTEMPTS_PER_CONNECTION times.
+     * 
+     * this function should not touch any sockets. 
+     */
+    void drainRecieveBuffers();
+
+    /**
+     * drains up to MAX_PROCESSED_MESSAGES_PER_LOOP messages from the messages queue queue and runs 
+     * the server logic. this function should not touch any sockets. it should only touch send buffers.
+     */
+    void processMessages();
 
     void run();
 };
