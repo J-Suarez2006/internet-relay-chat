@@ -1,5 +1,16 @@
-#include <iostream>
+#include "server.hpp"
 
-int main(int, char**){
-    std::cout << "Hello, from irc!\n";
+#include <iostream>
+int main()
+{
+    try
+    {
+        std::cout << "hi" << std::endl;
+        IRCServer server;
+        server.run();
+    }
+    catch (std::runtime_error& excpt)
+    {
+        std::cerr << excpt.what() << "\n";
+    }
 }

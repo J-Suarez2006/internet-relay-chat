@@ -1,6 +1,6 @@
 # Internet Relay Chat Server
 
-Note on AI use: No ai agents (cursor, claude code) were used in the creation of this project. AI was used for research, debugging, and brainstorming. AI was also used to create the Dockerfile and CMake configurations
+Note on AI use: No ai agents (cursor, claude code) were used in the creation of this project. AI was used for research, brainstorming, and as a last resort when debugging. AI was also used to create the Dockerfile and CMake configurations
 
 ## How to build
 
@@ -31,3 +31,7 @@ cmake --build --preset release
 ```
 
 5. Navigate to build/release and run the executable. 
+
+## What is IRC?
+
+## Architecture
