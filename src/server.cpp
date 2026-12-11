@@ -136,6 +136,9 @@ void IRCServer::disconnect(ConnectionID connection_id)
     if (!connections.contains(connection_id)) 
         return;
 
+    if (connections[connection_id].has_nick)
+        nicknames.erase(connections[connection_id].nick);
+
     std::cout << std::format("Disconnecting connection from {}.", connections[connection_id].addr) << std::endl;
 
     if (epoll_ctl(epoll_fd, EPOLL_CTL_DEL, connections[connection_id].fd, nullptr) == -1)
@@ -214,7 +217,7 @@ void IRCServer::acceptConnections()
 
 void IRCServer::handleEvents()
 {
-    static char buffer[MAX_DATA_SIZE];
+    static char buffer[MAX_BYTES_DRAINED_ON_READ_ATTEMPT];
     static struct epoll_event epoll_events[MAX_CONNECTIONS];
 
     int num_events = epoll_wait(epoll_fd, epoll_events, MAX_CONNECTIONS, -1);
@@ -246,7 +249,7 @@ void IRCServer::handleEvents()
             ssize_t bytes_read = recv(
                 connections[client_id].fd,
                 buffer,
-                MAX_DATA_SIZE,
+                MAX_BYTES_DRAINED_ON_READ_ATTEMPT,
                 0
             );
 
@@ -279,29 +282,49 @@ void IRCServer::handleEvents()
         if (epoll_events[i].events & EPOLLOUT)
         {
             if (connections[client_id].send_buffer == "") continue;
- 
-            std::string message = connections[client_id].send_buffer + '\0';
-            ssize_t bytes_sent = send(
-                connections[client_id].fd, 
-                message.data(), 
-                message.size(),
-                0
-            );
+            
+            int messages_sent {0};
+            int str_pos {0};
 
-            if (bytes_sent == -1)
+            while (
+                str_pos + 1 < connections[client_id].send_buffer.size() && 
+                messages_sent < MAX_MESSAGES_SENT_PER_FD_EVENT
+            )
             {
-                std::cout << strerror(errno) << std::endl;
-                if (errno == ECONNRESET)
+                if (connections[client_id].send_buffer.substr(str_pos, 2) == "\r\n")
                 {
-                    disconnect(client_id);
+                    // get the substring from the beginning to the CRLF, try to process it
+                    std::string message = connections[client_id].send_buffer.substr(0, str_pos) + '\0';
+                    connections[client_id].send_buffer.erase(0, str_pos + 2);
+
+                    ssize_t bytes_sent = send(
+                        connections[client_id].fd,
+                        message.data(),
+                        message.size(),
+                        0
+                    );
+
+                    if (bytes_sent == -1)
+                    {
+                        std::cout << strerror(errno) << std::endl;
+                        if (errno == ECONNRESET)
+                        {
+                            disconnect(client_id);
+                            continue;
+                        }
+
+                        std::cerr << "Error: could not send message through socket." << std::endl;
+                        std::exit(EXIT_FAILURE);
+                    }
+
+                    
+                    messages_sent++;
+                    str_pos = 0;
                     continue;
                 }
 
-                std::cerr << "Error: could not send message through socket." << std::endl;
-                std::exit(EXIT_FAILURE);
+                str_pos++;
             }
-
-            connections[client_id].send_buffer.clear();
         }
 
         // file descriptor hangup
@@ -315,7 +338,7 @@ void IRCServer::handleEvents()
 
 void IRCServer::drainRecieveBuffers()
 {
-    for (auto [c_id, connection] : connections)
+    for (auto& [c_id, connection] : connections)
     {
         int messages_drained {0};
         int str_pos {0};
@@ -330,8 +353,6 @@ void IRCServer::drainRecieveBuffers()
                 // get the substring from the beginning to the CRLF, try to process it
                 std::string message = connection.recv_buffer.substr(0, str_pos);
                 connection.recv_buffer.erase(0, str_pos + 2);
-                
-                std::cout << message << std::endl;
 
                 std::string error;
                 auto irc_message = parseMessage(
@@ -343,7 +364,7 @@ void IRCServer::drainRecieveBuffers()
                 // handle error
                 if (!irc_message.has_value())
                 {
-                    connection.send_buffer += error;
+                    connection.send_buffer += error + "\r\n";
                 }
                 else 
                 {
@@ -360,6 +381,45 @@ void IRCServer::drainRecieveBuffers()
     }
 }
 
+void IRCServer::processNickMessage(const IRCMessage &message)
+{
+    if (message.parameters.empty())
+    {
+        connections[message.sender_id].send_buffer += "Error: no nickname given\r\n";
+        return;
+    }
+    else if (nicknames.contains(message.parameters[0]))
+    {
+        connections[message.sender_id].send_buffer += std::format(
+            "Error: nickname \'{}\' is already in use!\r\n", message.parameters[0]
+        );
+        return;
+    }
+
+    nicknames[message.parameters[0]] = message.sender_id;
+    connections[message.sender_id].has_nick = true;
+    connections[message.sender_id].nick = message.parameters[0];
+}
+
+void IRCServer::processPrivMsgMessage(const IRCMessage &message)
+{
+    if (message.parameters.size() < 2)
+    {
+        connections[message.sender_id].send_buffer += 
+        "Error: not enough parameters. Usage of PRIVMSG command is \'PRIVMSG <msgtarget> <text to be sent>\'.\r\n";
+        return;
+    }
+    else if (!nicknames.contains(message.parameters[0]))
+    {
+        connections[message.sender_id].send_buffer += std::format(
+            "Error: user with nickname \'{}\' could not be found!\r\n", message.parameters[0]
+        );
+        return;
+    }
+
+    connections[nicknames[message.parameters[0]]].send_buffer += message.parameters[1] + "\r\n";
+}
+
 void IRCServer::processMessages()
 {
     for (int i = 0; i < MAX_PROCESSED_MESSAGES_PER_LOOP; ++i)
@@ -373,8 +433,9 @@ void IRCServer::processMessages()
         switch(message.command_type)
         {
             case IRCCommandType::NICK:
-
+            processNickMessage(message);
             break;
+
             case IRCCommandType::USER:
 
             break;
@@ -388,6 +449,7 @@ void IRCServer::processMessages()
 
             break;
             case IRCCommandType::PRIVMSG:
+            processPrivMsgMessage(message);
 
             break;
             case IRCCommandType::QUIT:
@@ -402,6 +464,7 @@ void IRCServer::run()
     while (true)
     {
         handleEvents();   
+        drainRecieveBuffers();
         processMessages();    
     }
 }
@@ -410,7 +473,7 @@ IRCServer::~IRCServer()
 {
     close(acceptor_fd);
 
-    for (auto [connection_id, connection] : connections)
+    for (auto& [connection_id, connection] : connections)
     {
         close(connection.fd);
     }

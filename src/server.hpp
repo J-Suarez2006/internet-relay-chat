@@ -27,10 +27,6 @@
 
 #include "parser.hpp"
 
-static constexpr char PORT[5] = "6667";
-static constexpr int MAX_CONNECTIONS = 64;
-static constexpr int MAX_DATA_SIZE = 1024;
-
 inline void sigchld_handler(int s)
 {
     (void)s; // quiet unused variable warning
@@ -56,10 +52,15 @@ inline void *get_in_addr(struct sockaddr *sa)
 struct Connection
 {
     int fd;
+    std::string addr;
 
     std::string nick;
+    std::string username;
+    std::string realname;
 
-    std::string addr;
+    bool has_nick = false;
+    bool has_username = false;
+    bool has_realname = false;
 
     std::string recv_buffer;
     std::string send_buffer;
@@ -83,11 +84,14 @@ private:
     ConnectionID next_connection_id;
 
     std::unordered_map<ConnectionID, Connection> connections;
+    std::unordered_map<std::string, ConnectionID> nicknames;
 
     std::queue<IRCMessage> messages;
 
-    //static constexpr int MAX_BYTES_DRAINED_ON_READ_ATTEMPT {100};
-    //static constexpr int MAX_BYTES_SENT_ON_SEND_ATTEMPT {100};
+    static constexpr char PORT[5] = "6667";
+    static constexpr int MAX_CONNECTIONS = 64;
+    static constexpr int MAX_BYTES_DRAINED_ON_READ_ATTEMPT {100};
+    static constexpr int MAX_MESSAGES_SENT_PER_FD_EVENT {5};
     static constexpr int MAX_RECEIVE_BUFFER_DRAIN_ATTEMPTS_PER_CONNECTION {5};
     static constexpr int MAX_PROCESSED_MESSAGES_PER_LOOP {10};
 
@@ -123,6 +127,15 @@ public:
      * the server logic. this function should not touch any sockets. it should only touch send buffers.
      */
     void processMessages();
+
+    // functions for each message
+    void processPassMessage(const IRCMessage& message);
+    void processNickMessage(const IRCMessage& message);
+    void processUserMessage(const IRCMessage& message);
+    void processPingMessage(const IRCMessage& message);
+    void processPongMessage(const IRCMessage& message);
+    void processQuitMessage(const IRCMessage& message);
+    void processPrivMsgMessage(const IRCMessage& message);
 
     void run();
 };

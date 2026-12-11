@@ -62,12 +62,18 @@ std::optional<IRCMessage> parseMessage(
         }
         else if (message[i] == ':' && !tokens.empty())
         {
-            tokens.push_back(message.substr(i, message.size() - i));
+            while (i < message.size()) 
+            {
+                accumulator += message[i];
+                ++i;
+            }
             break;
         }
 
         accumulator += message[i];
     }
+
+    tokens.push_back(accumulator);
 
     if (tokens.size() == 0)
     {
@@ -125,6 +131,8 @@ std::optional<IRCMessage> parseMessage(
                 irc_message.parameters.push_back(*it);
             }
         }
+
+        irc_message.sender_id = sender_id;
     }
     
     return irc_message;
