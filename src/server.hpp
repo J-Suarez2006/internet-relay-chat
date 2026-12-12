@@ -77,6 +77,7 @@ using ConnectionID = uint64_t;
 class IRCServer
 {
 private:
+    public:
     int acceptor_fd;
     int epoll_fd;
 

@@ -3,12 +3,37 @@ import socket
 import time
 import errno
 import os 
+import threading
+
+from prompt_toolkit import PromptSession
+from prompt_toolkit.patch_stdout import patch_stdout
+
+def recv_loop(sock : socket.socket):
+    buffer : str = ""
+    while True:
+        try:
+            data = sock.recv(4096)
+
+            if not data:
+                print("Disconnected from server!")
+                sys.exit(1)
+
+            buffer += data.decode("utf-8", errors="replace")
+
+            while "\r\n" in buffer:
+                line, buffer = buffer.split("\r\n", 1)
+
+                print(line)
+
+        except OSError as e:
+            print(f"Socket error {e.errno}: {e.strerror}")
+            sys.exit(1)
 
 irc_port : int = 6667
 argc : int = len(sys.argv)
 
 with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-    sock.setblocking(False)
+    #sock.setblocking(False)
 
     address : str = ""
 
@@ -22,31 +47,21 @@ with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
     except OSError as e:
         print(f"Socket error {e.errno}: {e.strerror}")
         sys.exit(1)
-    
-    recv_buffer : str = ""
-    while True:
-        message_sent : str = input() + "\r\n"
-        sock.sendall(message_sent.encode("utf-8"))
 
-        message_read : str = ""
+    session = PromptSession()
+
+    with patch_stdout():
+        rx_thread = threading.Thread(target=recv_loop, args=(sock,), daemon=True)
+        rx_thread.start()
+
         try:
-            data = sock.recv(4096)
-            message_read = data.decode()
-            recv_buffer += message_read
-        except BlockingIOError:
-            pass 
+            while True:
+                user_input : str = session.prompt("> ") + "\r\n"
+                
+                sock.sendall(user_input.encode("utf-8"))
         except OSError as e:
             print(f"Socket error {e.errno}: {e.strerror}")
             sys.exit(1)
-
-        msg_end_pos : int = 0
-        while True:
-            msg_end_pos = recv_buffer.find("\r\n")
-            if msg_end_pos == -1:
-                break
-
-            print(recv_buffer[0 : msg_end_pos])
-            recv_buffer = recv_buffer[msg_end_pos + 2:]
     
 
 

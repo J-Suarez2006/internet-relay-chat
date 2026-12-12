@@ -7,5 +7,4 @@ int main()
 
     IRCServer server;
     server.run();
-
 }
