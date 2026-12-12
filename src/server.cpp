@@ -154,7 +154,7 @@ void IRCServer::disconnect(ConnectionID connection_id)
 
 void IRCServer::acceptConnections()
 {
-    static char address_info[INET6_ADDRSTRLEN];
+    char address_info[INET6_ADDRSTRLEN];
 
     while (true)
     {
@@ -217,10 +217,10 @@ void IRCServer::acceptConnections()
 
 void IRCServer::handleEvents()
 {
-    static char buffer[MAX_BYTES_DRAINED_ON_READ_ATTEMPT];
-    static struct epoll_event epoll_events[MAX_CONNECTIONS];
+    std::array<char, MAX_BYTES_DRAINED_ON_READ_ATTEMPT> buffer;
+    std::array<struct epoll_event, MAX_CONNECTIONS> epoll_events;
 
-    int num_events = epoll_wait(epoll_fd, epoll_events, MAX_CONNECTIONS, -1);
+    int num_events = epoll_wait(epoll_fd, epoll_events.data(), MAX_CONNECTIONS, -1);
     if (num_events == -1)
     {
         std::cerr << strerror(errno) << std::endl;
@@ -246,9 +246,11 @@ void IRCServer::handleEvents()
         // reading in from a file descriptor
         if (epoll_events[i].events & EPOLLIN)
         {
+            buffer.fill(0);
+
             ssize_t bytes_read = recv(
                 connections[client_id].fd,
-                buffer,
+                buffer.data(),
                 MAX_BYTES_DRAINED_ON_READ_ATTEMPT,
                 0
             );
@@ -273,7 +275,7 @@ void IRCServer::handleEvents()
             }
             else 
             {
-                connections[client_id].recv_buffer += std::string(buffer);
+                connections[client_id].recv_buffer += std::string(buffer.data());
             }
 
         }
@@ -294,7 +296,7 @@ void IRCServer::handleEvents()
                 if (connections[client_id].send_buffer.substr(str_pos, 2) == "\r\n")
                 {
                     // get the substring from the beginning to the CRLF, try to process it
-                    std::string message = connections[client_id].send_buffer.substr(0, str_pos) + '\0';
+                    std::string message = connections[client_id].send_buffer.substr(0, str_pos + 2);
                     connections[client_id].send_buffer.erase(0, str_pos + 2);
 
                     ssize_t bytes_sent = send(
@@ -350,9 +352,12 @@ void IRCServer::drainRecieveBuffers()
         {
             if (connection.recv_buffer.substr(str_pos, 2) == "\r\n")
             {
+                std::cout << c_id << ":" << connection.recv_buffer << std::endl;
                 // get the substring from the beginning to the CRLF, try to process it
                 std::string message = connection.recv_buffer.substr(0, str_pos);
                 connection.recv_buffer.erase(0, str_pos + 2);
+
+                std::cout << c_id << ":" << connection.recv_buffer << std::endl;
 
                 std::string error;
                 auto irc_message = parseMessage(
@@ -401,6 +406,37 @@ void IRCServer::processNickMessage(const IRCMessage &message)
     connections[message.sender_id].nick = message.parameters[0];
 }
 
+void IRCServer::processUserMessage(const IRCMessage &message)
+{
+    if (message.parameters.size() < 4)
+    {
+        connections[message.sender_id].send_buffer +=
+        "Error: not enough parameters. Usage of USER command is \'USER <user> <mode> <unused> <realname>\'.\r\n";
+        return;
+    }
+    else if (connections[message.sender_id].registered)
+    {
+        connections[message.sender_id].send_buffer +=
+        "Error: already registered.\r\n";
+        return;
+    }
+
+    connections[message.sender_id].registered = true;
+    connections[message.sender_id].username = message.parameters[0];
+    connections[message.sender_id].realname = message.parameters[3];
+}
+
+void IRCServer::processPingMessage(const IRCMessage &message)
+{
+    if (message.parameters.empty())
+    {
+        connections[message.sender_id].send_buffer += "Error: no origin\r\n";
+        return;
+    } 
+
+    connections[message.sender_id].send_buffer += std::format("PONG {}\r\n", message.parameters[0]);
+}
+
 void IRCServer::processPrivMsgMessage(const IRCMessage &message)
 {
     if (message.parameters.size() < 2)
@@ -409,15 +445,29 @@ void IRCServer::processPrivMsgMessage(const IRCMessage &message)
         "Error: not enough parameters. Usage of PRIVMSG command is \'PRIVMSG <msgtarget> <text to be sent>\'.\r\n";
         return;
     }
-    else if (!nicknames.contains(message.parameters[0]))
+    else if (!nicknames.contains(message.parameters[0]) || !connections.contains(nicknames[message.parameters[0]]))
     {
         connections[message.sender_id].send_buffer += std::format(
             "Error: user with nickname \'{}\' could not be found!\r\n", message.parameters[0]
         );
         return;
     }
+    else if (!connections[message.sender_id].registered || !connections[message.sender_id].has_nick)
+    {
+        connections[message.sender_id].send_buffer += 
+        "Error: must register nick and username before sending PRIVMSG.\r\n";
+        return;
+    }
 
-    connections[nicknames[message.parameters[0]]].send_buffer += message.parameters[1] + "\r\n";
+    connections[nicknames[message.parameters[0]]].send_buffer += 
+    std::format(
+        ":{}!{}@{} PRIVMSG {} {}\r\n", 
+        connections[message.sender_id].nick,
+        connections[message.sender_id].username,
+        connections[message.sender_id].addr,
+        message.parameters[0],
+        message.parameters[1]
+    );
 }
 
 void IRCServer::processMessages()
@@ -430,6 +480,9 @@ void IRCServer::processMessages()
         IRCMessage message = messages.front();
         messages.pop();
 
+        if (!connections.contains(message.sender_id)) 
+            continue;
+
         switch(message.command_type)
         {
             case IRCCommandType::NICK:
@@ -437,17 +490,20 @@ void IRCServer::processMessages()
             break;
 
             case IRCCommandType::USER:
-
+            processUserMessage(message);
             break;
+
             case IRCCommandType::PASS:
 
             break;
+            
             case IRCCommandType::PING:
-
+            processPingMessage(message);
             break;
+            
             case IRCCommandType::PONG:
-
             break;
+            
             case IRCCommandType::PRIVMSG:
             processPrivMsgMessage(message);
 
@@ -463,8 +519,10 @@ void IRCServer::run()
 {
     while (true)
     {
-        handleEvents();   
+        handleEvents();  
+
         drainRecieveBuffers();
+
         processMessages();    
     }
 }

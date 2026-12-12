@@ -1,6 +1,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <iostream>
+#include <array>
 #include <vector>
 #include <stdexcept>
 #include <iostream>
@@ -49,7 +50,13 @@ inline void *get_in_addr(struct sockaddr *sa)
     return &(((struct sockaddr_in6*)sa)->sin6_addr);
 }
 
-struct Connection
+/**
+ * @struct our struct for connections. possible consideration - turn this into a class, and then
+ * make the send and receive buffers private. we might want to encapsulate the ability to read and write from 
+ * the send/receive buffers, especially if we are going to do multithreading. there will likely be a mutex for the send buffer
+ * and a mutex for the receive buffer
+ */
+struct alignas(64) Connection
 {
     int fd;
     std::string addr;
@@ -59,8 +66,7 @@ struct Connection
     std::string realname;
 
     bool has_nick = false;
-    bool has_username = false;
-    bool has_realname = false;
+    bool registered = false;
 
     std::string recv_buffer;
     std::string send_buffer;
@@ -80,6 +86,10 @@ private:
      * the same bits as the acceptor fd, because that will mess with the main epoll loop. when we register a connection
      * we will check if the next connection id has the same bits as the acceptor fd. if it does, we just increment the
      * integer again before registering the connection.
+     * 
+     * another consideration is making a connection id available again on a disconnection. this is not implemented.
+     * since we are using a 64 bit integer, we will not have to worry about exhausting the space of possible connection id 
+     * numbers. making old connection ids available again will require keeping track of more unnecessary state.
      */
     ConnectionID next_connection_id;
 
@@ -89,7 +99,7 @@ private:
     std::queue<IRCMessage> messages;
 
     static constexpr char PORT[5] = "6667";
-    static constexpr int MAX_CONNECTIONS = 64;
+    static constexpr int MAX_CONNECTIONS = 100;
     static constexpr int MAX_BYTES_DRAINED_ON_READ_ATTEMPT {100};
     static constexpr int MAX_MESSAGES_SENT_PER_FD_EVENT {5};
     static constexpr int MAX_RECEIVE_BUFFER_DRAIN_ATTEMPTS_PER_CONNECTION {5};
@@ -97,24 +107,13 @@ private:
 
     void disconnect(ConnectionID connection_id);
 
-public:
-    IRCServer();
-
-    ~IRCServer();
-
-    IRCServer(const IRCServer&) = delete;
-    IRCServer operator=(const IRCServer&) = delete;
-
-    IRCServer(const IRCServer&&) = delete;
-    IRCServer operator=(const IRCServer&&) = delete;
-
     void acceptConnections();
     void handleEvents();
 
     /**
-     * iterates through each connection and drains the receive buffers. to drain the receive 
-     * buffer, you iterate through the receive buffer until you reach CRLF ("\r\n") and then parse the delimited message.
-     * if the message is valid, put it in the messages queue. if it is invalid, put an error in the send buffer.
+     * iterates through the connections and drains the receive buffers. to drain the receive 
+     * buffer, you iterate through the receive buffer until you reach CRLF delimiter ("\r\n") and then parse the message.
+     * if the message is valid, push it onto the messages queue. if it is invalid, put an error in the send buffer.
      * try to drain each receive buffer either until the buffer has no more valid messages or up to 
      * MAX_RECEIVE_BUFFER_DRAIN_ATTEMPTS_PER_CONNECTION times.
      * 
@@ -136,6 +135,17 @@ public:
     void processPongMessage(const IRCMessage& message);
     void processQuitMessage(const IRCMessage& message);
     void processPrivMsgMessage(const IRCMessage& message);
+
+public:
+    IRCServer();
+
+    ~IRCServer();
+
+    IRCServer(const IRCServer&) = delete;
+    IRCServer operator=(const IRCServer&) = delete;
+
+    IRCServer(const IRCServer&&) = delete;
+    IRCServer operator=(const IRCServer&&) = delete;
 
     void run();
 };
