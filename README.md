@@ -4,6 +4,8 @@ Note on AI use: No ai agents (cursor, claude code) were used in the creation of 
 
 ## How to build
 
+### IRC Server
+
 1. Install [Docker desktop](https://www.docker.com/products/docker-desktop/). Make sure WSL2 integration is on if you are using WSL.
 
 2. Navigate to the repository root, open the command terminal, and run the following command to build the docker image:
@@ -30,7 +32,21 @@ cmake --preset release
 cmake --build --preset release
 ```
 
-5. Navigate to build/release and run the executable. 
+5. Run the executable.
+
+```bash
+./build/release/irc
+```
+
+### IRC Client
+
+1. Install [Python](python.org/downloads/)
+
+2. Run client.py
+
+```bash
+python3 client.py <IRC server address>
+```
 
 ## What is IRC?
 
