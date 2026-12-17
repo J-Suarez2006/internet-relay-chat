@@ -36,4 +36,4 @@ cmake --build --preset release
 
 ## Architecture
 
-[IRC Architecture Diagram](IRC-Architecture.png)
+![IRC Architecture Diagram](IRC-Architecture.png)
