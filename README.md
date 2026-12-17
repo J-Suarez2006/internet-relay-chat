@@ -35,3 +35,5 @@ cmake --build --preset release
 ## What is IRC?
 
 ## Architecture
+
+[IRC Architecture Diagram](IRC-Architecture.png)
