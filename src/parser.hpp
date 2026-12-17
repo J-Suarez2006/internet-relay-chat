@@ -1,3 +1,6 @@
+#ifndef PARSER_HPP
+#define PARSER_HPP
+
 #include <string>
 #include <array>
 #include <optional>
@@ -8,7 +11,8 @@
 
 enum class IRCCommandType 
 {
-    NICK, USER, PASS, PING, PONG, QUIT, PRIVMSG
+    NICK, USER, PASS, PING, PONG, QUIT, PRIVMSG,
+    JOIN, PART, MODE, TOPIC, LIST, NAMES
 };
 
 /**
@@ -34,3 +38,5 @@ std::optional<IRCMessage> parseMessage(
     uint64_t sender_id, 
     std::string& error_message
 );
+
+#endif

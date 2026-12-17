@@ -1,4 +1,7 @@
 #include "server.hpp"
+#include "channel.hpp"
+#include "parser.hpp"
+#include <sys/epoll.h>
 
 IRCServer::IRCServer()
     : next_connection_id(0)
@@ -24,7 +27,7 @@ IRCServer::IRCServer()
     }
 
     int yes = 1;
-    struct addrinfo* p;
+    struct addrinfo *p;
     for (p = serv_info; p != nullptr; p = p->ai_next)
     {
         acceptor_fd = socket(
@@ -99,7 +102,7 @@ IRCServer::IRCServer()
         std::exit(EXIT_FAILURE);
     }
 
-    struct epoll_event* event = static_cast<struct epoll_event*>(std::malloc(sizeof(struct epoll_event)));
+    struct epoll_event *event = static_cast<struct epoll_event*>(std::malloc(sizeof(struct epoll_event)));
     event->events = EPOLLIN | EPOLLERR | EPOLLHUP;
     event->data.fd = acceptor_fd;
 
@@ -188,7 +191,7 @@ void IRCServer::acceptConnections()
 
         std::cout << std::format("Server got connection from {}.\n", address_info) << std::endl;
 
-        struct epoll_event* event = static_cast<struct epoll_event*>(std::malloc(sizeof(struct epoll_event)));
+        struct epoll_event *event = static_cast<struct epoll_event*>(std::malloc(sizeof(struct epoll_event)));
         event->events = EPOLLIN | EPOLLOUT | EPOLLERR | EPOLLHUP;
 
         // make sure that the connection id is not the same as the acceptor fd
@@ -293,11 +296,11 @@ void IRCServer::handleEvents()
                 messages_sent < MAX_MESSAGES_SENT_PER_FD_EVENT
             )
             {
-                if (connections[client_id].send_buffer.substr(str_pos, 2) == "\r\n")
+                if (connections[client_id].send_buffer.substr(str_pos, DELIMITER_LENGTH) == DELIMITER)
                 {
                     // get the substring from the beginning to the CRLF, try to process it
-                    std::string message = connections[client_id].send_buffer.substr(0, str_pos + 2);
-                    connections[client_id].send_buffer.erase(0, str_pos + 2);
+                    std::string message = connections[client_id].send_buffer.substr(0, str_pos + DELIMITER_LENGTH);
+                    connections[client_id].send_buffer.erase(0, str_pos + DELIMITER_LENGTH);
 
                     ssize_t bytes_sent = send(
                         connections[client_id].fd,
@@ -350,12 +353,12 @@ void IRCServer::drainRecieveBuffers()
             messages_drained < MAX_RECEIVE_BUFFER_DRAIN_ATTEMPTS_PER_CONNECTION
         )
         {
-            if (connection.recv_buffer.substr(str_pos, 2) == "\r\n")
+            if (connection.recv_buffer.substr(str_pos, 2) == DELIMITER)
             {
                 std::cout << c_id << ":" << connection.recv_buffer << std::endl;
                 // get the substring from the beginning to the CRLF, try to process it
                 std::string message = connection.recv_buffer.substr(0, str_pos);
-                connection.recv_buffer.erase(0, str_pos + 2);
+                connection.recv_buffer.erase(0, str_pos + DELIMITER_LENGTH);
 
                 std::cout << c_id << ":" << connection.recv_buffer << std::endl;
 
@@ -470,6 +473,137 @@ void IRCServer::processPrivMsgMessage(const IRCMessage &message)
     );
 }
 
+void IRCServer::processQuitMessage(const IRCMessage &message)
+{
+    auto &connection = connections[message.sender_id];
+
+    for (
+        auto it = connection.joined_channels.begin();
+        it != connection.joined_channels.end(); 
+        ++it
+    )
+    {
+        if (!channels.contains(*it))
+        {
+            connection.joined_channels.erase(it);
+            --it;
+        }
+
+        channels[*it].send_buffer += "QUIT msg placeholder\r\n";
+    }
+
+    connection.quit_flag = true;
+}
+
+// channel management functions
+void IRCServer::processJoinMessage(const IRCMessage &message)
+{
+    auto &connection = connections[message.sender_id];
+
+    if (message.parameters.size() < 1)
+    {
+        connection.send_buffer += "Error: not enough parameters. Usage: JOIN <channel name>.\r\n";
+        return;
+    }
+
+    auto &channel_name = message.parameters[0];
+
+    for (auto& connection_channel_name : connection.joined_channels)
+    {
+        if (channel_name == connection_channel_name)
+        {
+            connection.send_buffer += std::format("Already joined channel {}\r\n", connection_channel_name);
+            return;
+        }
+    }
+
+    if (!channels.contains(channel_name))
+    {
+        // create a chann el
+        channels[channel_name] = Channel
+        {
+            .name = channel_name,
+            .channel_creator = message.sender_id,
+        };
+
+        channels[channel_name].user_info[message.sender_id] = ChannelUserState
+        {
+            .is_creator = true,
+            .is_operator = true
+        };
+
+        connection.joined_channels.push_back(channel_name);
+
+        return;
+    }
+
+
+    channels[channel_name].user_info[message.sender_id] = ChannelUserState
+    {
+        .is_creator = false,
+        .is_operator = false
+    };
+
+    connection.joined_channels.push_back(channel_name);
+}
+
+void IRCServer::processPartMessage(const IRCMessage &message)
+{
+    auto &connection = connections[message.sender_id];
+
+    if (message.parameters.size() < 1)
+    {
+        connection.send_buffer += "Error: not enough parameters. Usage: PART <channel name>\r\n";
+        return;
+    }
+
+    for (auto it = connection.joined_channels.begin(); it != connection.joined_channels.end(); ++it)
+    {
+        if (*it == message.parameters[1]) 
+        {
+            channels[*it].send_buffer += std::format("a user left\r\n");
+            channels[*it].user_info.erase(message.sender_id);
+            connection.joined_channels.erase(it);
+            return;
+        }
+    }
+        
+    connection.send_buffer += std::format("Error: connection is not in a channel called {}\r\n", message.parameters[1]);
+}
+
+void IRCServer::processModeMessage(const IRCMessage &message)
+{
+    
+}
+
+void IRCServer::processTopicMessage(const IRCMessage &message)
+{
+
+}
+
+void IRCServer::processListMessage(const IRCMessage &message)
+{
+    if (channels.empty())
+    {
+        connections[message.sender_id].send_buffer += "No channels available!\r\n";
+        return;
+    }
+
+    std::string send_message = "Available channels:\n";
+
+    for (const auto& [channel_name, channel] : channels)
+        send_message += (channel_name + "\n");
+
+    send_message += "\r\n";
+
+    connections[message.sender_id].send_buffer += send_message;
+}
+
+void IRCServer::processNamesMessage(const IRCMessage &message)
+{
+
+}
+
 void IRCServer::processMessages()
 {
     for (int i = 0; i < MAX_PROCESSED_MESSAGES_PER_LOOP; ++i)
@@ -509,8 +643,69 @@ void IRCServer::processMessages()
 
             break;
             case IRCCommandType::QUIT:
-
+            processQuitMessage(message);
             break;
+
+            // channel management
+            case IRCCommandType::JOIN:
+            processJoinMessage(message);
+            break;
+
+            case IRCCommandType::PART:
+            processPartMessage(message);
+            break;
+
+            case IRCCommandType::MODE:
+            processModeMessage(message);
+            break;
+
+            case IRCCommandType::TOPIC:
+            processTopicMessage(message);
+            break;
+
+            case IRCCommandType::LIST:
+            processListMessage(message);
+            break;
+
+            case IRCCommandType::NAMES:
+            //processNamesMessage(message);
+            break;
+        }
+    }
+}
+
+void IRCServer::handleChannels()
+{
+    for (auto& [channel_name, channel] : channels)
+    {
+        for (const auto& [connection_id, user_state] : channel.user_info)
+        {
+            if (!connections.contains(connection_id))
+            {       
+                channel.user_info.erase(connection_id);
+                continue;
+            }
+
+            connections[connection_id].send_buffer += channel.send_buffer;
+        }
+
+        channel.send_buffer.clear();
+    }
+}
+
+void IRCServer::removeQuitUsers()
+{
+    for (auto& [connection_id, connection] : connections)
+    {
+        if (connection.quit_flag)
+        {
+            if (epoll_ctl(epoll_fd, EPOLL_CTL_DEL, connection.fd, nullptr) == -1)
+            {
+                std::cerr << "Error: epoll delete." << std::endl;
+                std::exit(EXIT_FAILURE); 
+            }
+
+            close(connection.fd);
         }
     }
 }
@@ -523,7 +718,11 @@ void IRCServer::run()
 
         drainRecieveBuffers();
 
-        processMessages();    
+        processMessages();  
+        
+        handleChannels();
+
+        removeQuitUsers();
     }
 }
 

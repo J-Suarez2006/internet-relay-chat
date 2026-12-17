@@ -35,6 +35,30 @@ std::optional<IRCCommandType> getCommandType(
     {
         return IRCCommandType::PRIVMSG;
     }
+    else if (command == "JOIN")
+    {
+        return IRCCommandType::JOIN;
+    }
+    else if (command == "PART")
+    {
+        return IRCCommandType::PART;
+    }
+    else if (command == "MODE")
+    {
+        return IRCCommandType::MODE;
+    }
+    else if (command == "TOPIC")
+    {
+        return IRCCommandType::TOPIC;
+    }
+    else if (command == "LIST")
+    {
+        return IRCCommandType::LIST;
+    }
+    else if (command == "NAMES")
+    {
+        return IRCCommandType::NAMES;
+    }
 
     error_message = std::format("Error: \'{}\' is not a valid command type!", command);
     return std::nullopt;
