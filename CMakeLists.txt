@@ -11,6 +11,10 @@ target_sources(irc
 PRIVATE
     src/server.cpp
     src/parser.cpp
+    src/connection.cpp
+    src/error.cpp
+    src/message-queue.cpp
+    src/worker.cpp
 )
 
 include(CTest)

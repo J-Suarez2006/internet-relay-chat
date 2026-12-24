@@ -91,8 +91,6 @@ private:
     static constexpr int MAX_RECEIVE_BUFFER_DRAIN_ATTEMPTS_PER_CONNECTION {5};
     static constexpr int MAX_PROCESSED_MESSAGES_PER_LOOP {10};
 
-    void disconnect(ConnectionID connection_id);
-
     void acceptConnections();
     void handleEvents();
 
@@ -131,11 +129,18 @@ private:
     void processNamesMessage(const IRCMessage &message);
 
     /**
-     * 
+     * @brief handles the backend logic for each channel. 
      */
     void handleChannels();
 
+    /**
+     * @brief disconnects users that quit.
+     */
     void removeQuitUsers();
+    
+    /**
+     */
+    void disconnect(ConnectionID connection_id);
 
 public:
     IRCServer();
